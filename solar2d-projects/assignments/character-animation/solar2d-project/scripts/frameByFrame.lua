@@ -1,6 +1,6 @@
 local character = {}
 
--- Seisova hahmo on yksi 128x128 kuva ja juoksu kahdeksan 128x128 framea rivissä.
+-- Image sheet kertoo, miten kuva leikataan frameiksi: yhden framen leveys ja korkeus pikseleinä sekä framejen määrä.
 local idleSheet = graphics.newImageSheet( "assets/images/idle.png", {
 	width = 128,
 	height = 128,
@@ -13,7 +13,7 @@ local runSheet = graphics.newImageSheet( "assets/images/run-sheet.png", {
 	numFrames = 8
 } )
 
--- Kumpikin animaatio kertoo, mistä kuvasta sen framet otetaan.
+-- Hahmon animaatiot. Animaatio valitaan myöhemmin nimellä, ja sheet kertoo, mistä image sheetistä sen framet otetaan.
 local animations = {
 	{
 		name = "idle",
@@ -26,19 +26,18 @@ local animations = {
 		sheet = runSheet,
 		start = 1,
 		count = 8,
-		-- 8 framea, 70 millisekuntia kukin.
+		-- Yhden kierroksen kesto millisekunteina: framejen määrä kertaa yhden framen kesto.
 		time = 560
 	}
 }
 
--- Luodaan hahmo annettuun kohtaan.
+-- Luodaan hahmo kohtaan x, y.
 function character.new( x, y )
 	local player = display.newSprite( idleSheet, animations )
 	player.x = x
 	player.y = y
 
-	player:setSequence( "idle" )
-	player:play()
+	character.stand( player )
 
 	return player
 end

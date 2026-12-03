@@ -18,7 +18,7 @@ settings =
 	--
 	plugins =
 	{
-		-- spriteloop-kirjasto etsii zip-pluginia käynnistyessään. Ilman tätä riviä Simulator näyttää siitä varoituksen.
+		-- spriteloop-moduuli käyttää zip-pluginia .spla-tiedoston purkamiseen silloin, kun se ei saa tiedostoa purettua itse.
 		["plugin.zip"] =
 		{
 			publisherId = "com.coronalabs",

@@ -19,7 +19,7 @@ The parts listed below come from other projects and keep their own licence and c
 | --- | --- | --- | --- |
 | PonyTiled | `com/ponywolf/ponytiled.lua` in `games/6-platformer` and `games/7-top-down`, `libs/ponytiled.lua` in eleven `demos/template-showcase` samples | MIT, in `libs/ponytiled-LICENSE.txt` of those samples | © 2016-2025 Ponywolf, © 2022-2026 Eetu Rantanen |
 | XML parser | `com/coronalabs/xml.lua` in `games/6-platformer` and `games/7-top-down` | distributed with PonyTiled; the file states no licence | not stated; the file is a modified version of Alexander Makeev's LuaXml |
-| SpriteLoop runtime 1.0.0 | `com/ponywolf/spriteloop.lua` in `assignments/character-animation/start` and `finished`, `demos/animations/libs/spriteloop.lua` | MIT, in `com/ponywolf/LICENSE` of the assignment | © 2026 Michael Wilson (Ponywolf) |
+| SpriteLoop runtime 1.0.0 | `com/ponywolf/spriteloop.lua` in `assignments/character-animation/solar2d-project`, `demos/animations/libs/spriteloop.lua` | MIT, in `com/ponywolf/LICENSE` of the assignment | © 2026 Michael Wilson (Ponywolf) |
 | Solar2D engine modules | `demos/template-showcase/tools/harness/engine/` | MIT, in `LICENSE.md` there | © 2020-2021 Solar2D |
 
 ## Third-party art, fonts and audio
