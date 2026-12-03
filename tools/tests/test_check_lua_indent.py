@@ -96,5 +96,68 @@ class MarkdownTests(GateTestCase):
         self.assertEqual(hits, [f"{path.resolve()}:5"])
 
 
+
+class FixTests(GateTestCase):
+    def fix(self) -> tuple[int, list[str]]:
+        output = io.StringIO()
+
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            code = gate.main(["--fix", str(self.root)])
+
+        return code, output.getvalue().splitlines()
+
+    def test_four_space_indentation_becomes_tabs(self) -> None:
+        path = self.write("game/main.lua", "if a then\r\n    if b then\r\n        c()\r\n    end\r\nend\r\n")
+
+        self.assertEqual(self.fix()[0], 0)
+        self.assertEqual(path.read_bytes(), b"if a then\r\n\tif b then\r\n\t\tc()\r\n\tend\r\nend\r\n")
+
+    def test_two_space_indentation_becomes_tabs(self) -> None:
+        path = self.write("game/main.lua", "if a then\n  if b then\n    c()\n  end\nend\n")
+
+        self.assertEqual(self.fix()[0], 0)
+        self.assertEqual(path.read_text(), "if a then\n\tif b then\n\t\tc()\n\tend\nend\n")
+
+    def test_alignment_spaces_are_reported_and_kept(self) -> None:
+        path = self.write("game/main.lua", "local t = f(a,\n\t\t\t  b)\nif a then\n    c()\nend\n")
+        code, lines = self.fix()
+
+        self.assertEqual(code, 1)
+        self.assertIn(f"{path.resolve()}:2", lines)
+        self.assertEqual(path.read_text(), "local t = f(a,\n\t\t\t  b)\nif a then\n\tc()\nend\n")
+
+    def test_continuation_line_does_not_change_the_unit(self) -> None:
+        path = self.write("game/main.lua", "function f()\n    local t = foo(a,\n                  b)\n    if x then\n        y()\n    end\nend\n")
+        code, lines = self.fix()
+
+        self.assertEqual(code, 1)
+        self.assertIn(f"{path.resolve()}:3", lines)
+        self.assertEqual(path.read_text(), "function f()\n\tlocal t = foo(a,\n                  b)\n\tif x then\n\t\ty()\n\tend\nend\n")
+
+    def test_crlf_string_continuation_keeps_its_spaces(self) -> None:
+        path = self.write("game/main.lua", 'local s = "abc\\\r\n    def"\r\nif a then\r\n    b()\r\nend\r\n')
+
+        self.assertEqual(self.fix()[0], 0)
+        self.assertEqual(path.read_bytes(), b'local s = "abc\\\r\n    def"\r\nif a then\r\n\tb()\r\nend\r\n')
+
+    def test_strings_keep_their_spaces(self) -> None:
+        content = 'local s = [[\n    text\n]]\nif a then\n    b()\nend\n'
+        path = self.write("game/main.lua", content)
+
+        self.fix()
+        self.assertEqual(path.read_text(), 'local s = [[\n    text\n]]\nif a then\n\tb()\nend\n')
+
+    def test_fence_in_list_item_keeps_its_prefix(self) -> None:
+        path = self.write("README.md", "- Step:\n\n  ```lua\n  if a then\n      b()\n  end\n  ```\n\n```json\n{\n    \"a\": 1\n}\n```\n")
+
+        self.assertEqual(self.fix()[0], 0)
+        self.assertEqual(path.read_text(), "- Step:\n\n  ```lua\n  if a then\n  \tb()\n  end\n  ```\n\n```json\n{\n    \"a\": 1\n}\n```\n")
+
+    def test_tab_indented_files_are_not_rewritten(self) -> None:
+        self.write("game/main.lua", "if a then\n\tb()\nend\n")
+
+        self.assertEqual(self.fix(), (0, ["Every Lua line is already indented with tabs."]))
+
+
 if __name__ == "__main__":
     unittest.main()

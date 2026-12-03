@@ -27,9 +27,11 @@ Open the project folder in the Simulator and choose File > Build > HTML5.
 
 ## Adding the builds to the site
 
+On Windows, `tools/build-site.bat` does steps 2 and 3 in one go.
+
 1. Copy the contents of each `<Application Name>.html5/` folder into the matching page's `app/` folder: `site/games/<game>/<versio>/app/`, `site/demos/<demo>/app/` or `site/templates/<template>/app/`. Replace whatever the folder held before.
 2. Run `python tools/build_website.py` from the repository root. It regenerates every page and patches every build in `site/` in place, and its report lists each app as MISSING, PATCHED, ALREADY, or FAILED. A FAILED patch makes the run fail.
-3. When a game, demo or template was added or renamed, also run `python tools/generate_og_images.py` and then `python tools/build_website.py` again, so the new page gets its own share image.
+3. When a game, demo or template was added or renamed, also run `python tools/generate_og_images.py` and then `python tools/build_website.py` again, so the new page gets its own share image. The share images need Pillow (`pip install pillow`).
 
 Never skip the site builder after copying a build in. An unpatched build freezes when the visitor clicks outside it, shares its save files with every other build on the site, discards Lua `print()` output, and never reports a crash to the page's crash panel. It also loads its `.bin` and `.data` from unversioned URLs, so a visitor whose browser cached the previous build's `.data` gets the new code with old resources and crashes. To patch a single build without regenerating the site, run `python tools/html5_build_patcher.py <path>` with the build's `app/` folder.
 

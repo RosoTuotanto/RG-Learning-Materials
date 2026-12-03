@@ -1,2 +1,5 @@
-# Keep LF in the repo and in every checkout, including a Windows host whose git has autocrlf on.
+# Every file but the batch files keeps LF in the repo and in every checkout, including a Windows host whose git has autocrlf on.
 * text=auto eol=lf
+
+# cmd.exe expects CRLF in batch files.
+*.bat text eol=crlf
