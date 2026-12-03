@@ -6,7 +6,8 @@
   "cards": {
     "frontpage": { "slug": "Etusivu", "filename": "etusivu.png" },
     "game": { "slugTemplate": "Peli > {title}", "filenameTemplate": "peli-{slug}.png" },
-    "demo": { "slugTemplate": "Demo > {title}", "filenameTemplate": "demo-{slug}.png" }
+    "demo": { "slugTemplate": "Demo > {title}", "filenameTemplate": "demo-{slug}.png" },
+    "template": { "slugTemplate": "Template > {title}", "filenameTemplate": "template-{slug}.png" }
   },
   "assets": {
     "font": "tools/og-assets/Archivo.ttf",

@@ -10,12 +10,10 @@
     <title>404 - Sivua ei löytynyt</title>
     <script>
     (() => {
-        // A 404 is served for an unknown path at unknown depth, so the site root
-        // is derived at runtime from the deployment's first path segment.
+        // A 404 is served at any path depth, so the site root comes from the first path segment.
         const seg = location.pathname.split("/").filter(Boolean);
         const base = seg.length ? "/" + seg[0] + "/" : "/";
-        // Inlined @font-face URLs are page-relative, but a 404 is served at an
-        // unknown path depth, so anchor relative resource resolution to the root.
+        // Anchors the inlined page-relative @font-face URLs to the site root.
         const baseEl = document.createElement("base");
         baseEl.href = base;
         document.head.insertBefore(baseEl, document.head.firstChild);

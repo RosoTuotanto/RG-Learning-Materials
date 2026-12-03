@@ -20,8 +20,7 @@ sys.path.insert(0, str(REPO_ROOT / "tools"))
 
 import build_website
 
-# A synthetic Solar2D HTML5 build the patcher can fully patch, reused from the
-# patcher's own fixture shape (single .bin holding a matching .js).
+# A synthetic build that every patch applies to.
 INDEX_HTML = """<!DOCTYPE html>
 <html>
 <head>
@@ -76,20 +75,19 @@ def write_page_json(directory: Path, **fields) -> None:
 def make_app_build(app_dir: Path, name: str) -> None:
     """Create a patchable Solar2D build inside an app/ folder."""
     app_dir.mkdir(parents=True, exist_ok=True)
-    (app_dir / "index.html").write_text(INDEX_HTML, encoding="utf-8")
+    bin_request = f"<script>\nxml.open('GET', \"{name}.bin\", true);\n</script>\n</body>"
+    (app_dir / "index.html").write_text(INDEX_HTML.replace("</body>", bin_request), encoding="utf-8")
     (app_dir / "index-debug.html").write_text("debug", encoding="utf-8")
     (app_dir / "index-nosplash.html").write_text("nosplash", encoding="utf-8")
     with zipfile.ZipFile(app_dir / f"{name}.bin", "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(f"{name}.js", PATCHABLE_JS)
+        zf.writestr(f"{name}.js", PATCHABLE_JS + f'var REMOTE_PACKAGE_BASE="{name}.data";\n')
         zf.writestr(f"{name}.wasm", WASM_STUB)
+
+    (app_dir / f"{name}.data").write_bytes(b"resource data")
 
 
 def make_valid_tree(root: Path) -> None:
-    """Landing, one game with versio-1..3 + kotitehtavat, one demo.
-
-    Only versio-2 carries a real app/ build; every other version and the demo
-    has no app folder, so those are expected MISSING warnings (exit still 0).
-    """
+    """Landing, a game with versio-1..3 and kotitehtavat, a demo and a template; only versio-2 has an app/ build."""
     site = root / "site"
     write_page_json(site, title="Roso Games opetuspelit ja demot",
                     description="Selaimessa pelattavat opetuspelit ja demot.")
@@ -125,6 +123,13 @@ def make_valid_tree(root: Path) -> None:
         source="https://github.com/RosoTuotanto/RG-Learning-Materials/tree/main/solar2d-projects/demos/shader-demo",
     )
 
+    write_page_json(
+        site / "templates" / "platformer",
+        title="Platformer",
+        description="Tasohyppelyn pohja.",
+        source="https://github.com/RosoTuotanto/RG-Game-Templates/tree/main/dst/platformer",
+    )
+
 
 class ValidTreeTests(unittest.TestCase):
     def setUp(self):
@@ -156,6 +161,7 @@ class ValidTreeTests(unittest.TestCase):
             ("games", "3-fysiikkapallo", "versio-3", "index.html"),
             ("games", "3-fysiikkapallo", "versio-kotitehtavat", "index.html"),
             ("demos", "shader-demo", "index.html"),
+            ("templates", "platformer", "index.html"),
         ]
         self.assertEqual(report.pages_generated, len(expected))
         for parts in expected:
@@ -170,6 +176,7 @@ class ValidTreeTests(unittest.TestCase):
             ("games", "3-fysiikkapallo", "versio-1", "index.html"),
             ("games", "3-fysiikkapallo", "versio-kotitehtavat", "index.html"),
             ("demos", "shader-demo", "index.html"),
+            ("templates", "platformer", "index.html"),
         ):
             html = self._read(*parts)
             self.assertEqual(html.count('<details class="info-panel">'), 1, parts)
@@ -187,6 +194,9 @@ class ValidTreeTests(unittest.TestCase):
         self.assertIn(">Demot ja konseptit<", landing)
         self.assertIn('href="games/3-fysiikkapallo/"', landing)
         self.assertIn('href="demos/shader-demo/"', landing)
+        self.assertIn(">Roso Games Templatet<", landing)
+        self.assertIn('href="templates/platformer/"', landing)
+        self.assertLess(landing.find(">Demot ja konseptit<"), landing.find(">Roso Games Templatet<"))
         # Hero branding + rosogames link.
         self.assertIn("assets/roso-games-hero.svg", landing)
         self.assertIn("https://www.rosogames.fi", landing)
@@ -213,9 +223,11 @@ class ValidTreeTests(unittest.TestCase):
         self.assertIn("crumb-cat-menu", version)
         self.assertIn('class="cat-toggle" aria-expanded="true">Peli', version)
         self.assertIn('class="cat-toggle" aria-expanded="false">Demo', version)
-        # Category lists both the game and the demo.
+        self.assertIn('class="cat-toggle" aria-expanded="false">Template', version)
+        # Category lists the game, the demo and the template.
         self.assertIn('href="../../../games/3-fysiikkapallo/"', version)
         self.assertIn('href="../../../demos/shader-demo/"', version)
+        self.assertIn('href="../../../templates/platformer/"', version)
         # Versions dropdown lists every sibling version with Finnish labels.
         self.assertIn('href="../../../games/3-fysiikkapallo/versio-1/"', version)
         self.assertIn('href="../../../games/3-fysiikkapallo/versio-kotitehtavat/"', version)
@@ -308,6 +320,21 @@ class ValidTreeTests(unittest.TestCase):
         # Demo breadcrumb: Demo category expanded, sibling demo dropdown.
         self.assertIn('class="cat-toggle" aria-expanded="true">Demo', demo)
         self.assertIn('href="../../demos/shader-demo/"', demo)
+
+    def test_template_page_shape(self):
+        build_website.run(self.site)
+
+        page = self._read("templates", "platformer", "index.html")
+        self.assertIn("<title>Template - Platformer</title>", page)
+        self.assertIn("<h1>Template - Platformer</h1>", page)
+        self.assertIn('src="./app/index.html"', page)
+        self.assertIn("Template kaatui.", page)
+        self.assertNotIn("Demo kaatui.", page)
+        # Template breadcrumb: Template category expanded, sibling template dropdown.
+        self.assertIn('class="crumb-toggle" aria-haspopup="true" aria-expanded="false">Template<', page)
+        self.assertIn('class="cat-toggle" aria-expanded="true">Template', page)
+        self.assertIn('href="../../templates/platformer/"', page)
+        self.assertIn("tree/main/dst/platformer", page)
 
     def test_demo_details_render_above_the_app(self):
         write_page_json(
@@ -409,6 +436,7 @@ class ValidTreeTests(unittest.TestCase):
         missing = {rel for rel, _ in report.missing_apps}
         self.assertIn("games/3-fysiikkapallo/versio-1", missing)
         self.assertIn("demos/shader-demo", missing)
+        self.assertIn("templates/platformer", missing)
         self.assertNotIn("games/3-fysiikkapallo/versio-2", missing)
 
     def test_synthetic_build_patched(self):
@@ -579,6 +607,7 @@ class DiscoveryTests(unittest.TestCase):
             self.assertIn("random-notes", report.stray_dirs)
             self.assertNotIn("assets", report.stray_dirs)
             self.assertNotIn("games", report.stray_dirs)
+            self.assertNotIn("templates", report.stray_dirs)
             self.assertEqual(report.page_failures, [])
             self.assertFalse((site / "random-notes" / "index.html").exists())
             self.assertFalse((site / "assets" / "index.html").exists())
@@ -628,10 +657,7 @@ V2_LINES = _main_lua({2: HOSTILE_LINE, 15: "local value15 = 150", 25: "local val
 
 
 def make_diff_tree(root: Path) -> None:
-    """The valid tree plus solar2d-projects/games/ holding versio-0..2 and kotitehtavat.
-
-    site/ has versio-3 with no source, so it gets no diff page.
-    """
+    """The valid tree plus sources for versio-0..2 and kotitehtavat; site/ versio-3 has none, so no diff page."""
     make_valid_tree(root)
     game_src = root / "solar2d-projects" / "games" / "3-fysiikkapallo"
     _write_source(game_src / "versio-0", {

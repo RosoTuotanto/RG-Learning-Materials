@@ -1,21 +1,9 @@
 #!/usr/bin/env python3
-"""Neo-brutalist Open Graph share-image generator for the site/ viewer site.
-
-Renders one 1200x630 share image per page type into site/<dir>/: the frontpage
-card, one card per learning game ("Peli > <title>") and one per demo
-("Demo > <title>"). A game's card is shared by that game's page and all of its
-version pages, so the slug never changes across versions.
-
-Card set, output location, slug wording, colours and layout are all driven by
-tools/web-src/og-images.json. build_website.py reads the same config (via the
-naming helpers here) to point each page's og:image at the right file.
+"""Render the Open Graph share cards defined in web-src/og-images.json into site/.
 
 Usage:
     python tools/generate_og_images.py            Generate into ../site.
-    python tools/generate_og_images.py PATH       Generate into PATH/ (tests).
-
-Pillow is required only for generation; the naming helpers import nothing heavy,
-so build_website.py can import this module without pulling Pillow in.
+    python tools/generate_og_images.py PATH       Generate into PATH.
 """
 
 import json
@@ -57,14 +45,18 @@ def demo_filename(cfg: dict, slug: str) -> str:
     return template.format(slug=slug)
 
 
+def template_filename(cfg: dict, slug: str) -> str:
+    template = _cards(cfg).get("template", {}).get("filenameTemplate", "template-{slug}.png")
+    return template.format(slug=slug)
+
+
 def og_relpath(cfg: dict, filename: str) -> str:
     """Site-root-relative path (also the URL path) for a generated card."""
     return f'{cfg.get("dir", "assets/og-images").rstrip("/")}/{filename}'
 
 
 def resolve_og_image(cfg: dict, site_root: Path, filename: str) -> str:
-    """Return the card's relpath if it exists under site_root, else the
-    fallback card if that exists, else "" so the caller keeps its own default."""
+    """The card's relpath if it exists, else the fallback card's, else "" so the caller keeps its default."""
     for candidate in (filename, cfg.get("fallback", "")):
         if candidate:
             rel = og_relpath(cfg, candidate)
@@ -87,6 +79,11 @@ def demo_slug(cfg: dict, title: str) -> str:
     return template.format(title=title)
 
 
+def template_slug(cfg: dict, title: str) -> str:
+    template = _cards(cfg).get("template", {}).get("slugTemplate", "Template > {title}")
+    return template.format(title=title)
+
+
 # ------------------------------------------------------------------------------
 # Rendering (Pillow imported lazily)
 
@@ -103,8 +100,7 @@ def _font(path: Path, size: int, weight: str):
 
 
 def _text_width(font, text: str, tracking: float) -> float:
-    """Advance width of text with per-character tracking (CSS letter-spacing),
-    summing glyph advances so it stays consistent with the tracked drawing path."""
+    """Advance width of text with tracking, summed per glyph to match _draw_tracked."""
     return sum(font.getlength(ch) for ch in text) + tracking * len(text)
 
 
@@ -127,9 +123,7 @@ def _wrap(words: list[str], font, max_width: float, tracking: float) -> list[lis
 def _fit_heading(text: str, font_path: Path, weight: str, max_width: float,
                  max_height: float, size_hi: int, size_lo: int, line_height: float,
                  letter_spacing_em: float):
-    """Largest size whose wrapped, uppercased heading fits the box. Mirrors the
-    site h1: line advance is line_height * font size (CSS line-height), and each
-    glyph carries letter_spacing_em * font size of tracking (CSS letter-spacing)."""
+    """Largest size whose wrapped, uppercased heading fits the box, spaced like the site h1's CSS."""
     words = text.upper().split()
     for size in range(size_hi, size_lo - 1, -2):
         font = _font(font_path, size, weight)
@@ -181,8 +175,7 @@ def _draw_heading(draw, lines, font, line_h, box, colors, highlight, tracking):
 
 
 def _draw_slug(draw, slug, font, anchor, colors, underline_h, underline_gap, tracking):
-    """Draw the slug bottom-left; segments in accent, ' > ' separators in muted,
-    with an accent underline bar. anchor is the bottom-left (x, y)."""
+    """Draw the slug from its bottom-left anchor: accent segments, muted ' > ' separators, accent underline."""
     x0, bottom = anchor
     ascent, descent = font.getmetrics()
     text_h = ascent + descent
@@ -280,7 +273,7 @@ def generate(site_root: Path, cfg: dict | None = None) -> list[str]:
 
     emit(frontpage_filename(cfg), frontpage_slug(cfg))
 
-    games, demos, _ = bw.discover(site_root)
+    games, demos, templates, _ = bw.discover(site_root)
     for gslug in games:
         data, _ = bw.load_page(site_root / bw.GAMES_DIRNAME / gslug / bw.PAGE_JSON)
         title = data["title"] if data else gslug
@@ -289,6 +282,10 @@ def generate(site_root: Path, cfg: dict | None = None) -> list[str]:
         data, _ = bw.load_page(site_root / bw.DEMOS_DIRNAME / dslug / bw.PAGE_JSON)
         title = data["title"] if data else dslug
         emit(demo_filename(cfg, dslug), demo_slug(cfg, title))
+    for tslug in templates:
+        data, _ = bw.load_page(site_root / bw.TEMPLATES_DIRNAME / tslug / bw.PAGE_JSON)
+        title = data["title"] if data else tslug
+        emit(template_filename(cfg, tslug), template_slug(cfg, title))
 
     return written
 

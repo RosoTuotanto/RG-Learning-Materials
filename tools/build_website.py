@@ -1,27 +1,9 @@
 #!/usr/bin/env python3
-"""Static site generator + patch orchestrator for the site/ GitHub Pages payload.
-
-Generates the viewer index.html for the landing page, each learning game, each
-game version, and each demo, generates a 404 page, then runs the HTML5 build
-patcher over every app/ build under the site root.
-
-Each version with a predecessor in the sibling solar2d-projects/games/ folder
-also gets a noindex muutokset/ page diffing its source against that predecessor.
-
-Games are the folders under site/games/ and demos the folders under site/demos/.
-The assets/ folder holds shared images; any other site-root folder is a stray.
-
-Every app sits under a crash panel that opens when the build reports a Lua
-error. Its texts are in web-src/crash.json: the note depends on whether the page
-is a demo, a game's last numbered or homework version, a version whose page.json
-sets "expectedCrash": true, or any other game version.
-
-Above every app sits the collapsible help panel from web-src/info-panel.html
-(browser console and keyboard notes).
+"""Generate the site/ viewer pages from web-src/ and each folder's page.json, then patch every app/ build.
 
 Usage:
     python tools/build_website.py            Build into ../site.
-    python tools/build_website.py PATH       Build into PATH (mainly for tests).
+    python tools/build_website.py PATH       Build into PATH.
 """
 
 import json
@@ -52,6 +34,7 @@ KOTITEHTAVAT = "versio-kotitehtavat"
 
 GAMES_DIRNAME = "games"
 DEMOS_DIRNAME = "demos"
+TEMPLATES_DIRNAME = "templates"
 PROJECTS_DIRNAME = "solar2d-projects"
 DIFF_DIRNAME = "muutokset"
 MEDIA_DIRNAME = "tiedostot"
@@ -67,8 +50,7 @@ PATCHED = "PATCHED"
 ALREADY = "ALREADY"
 FAILED = "FAILED"
 
-# Relative-path prefix token, substituted last so links inside the breadcrumb
-# and body resolve from the site root regardless of the page's depth.
+# Substituted last, so breadcrumb and body links resolve from the site root at any page depth.
 BASE = "{{basePath}}"
 
 _VERSION_RE = re.compile(r"versio-(\d+)$")
@@ -152,12 +134,16 @@ def _child_dirs(directory: Path) -> list[str]:
     return sorted(child.name for child in directory.iterdir() if child.is_dir())
 
 
-def discover(site_root: Path) -> tuple[list[str], list[str], list[str]]:
-    """Return (games, demos, strays): the folders under games/ and demos/, and
-    every other site-root folder except assets/ (warned, ignored), each sorted."""
-    known = (ASSETS_DIRNAME, GAMES_DIRNAME, DEMOS_DIRNAME)
+def discover(site_root: Path) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Return the sorted folders under games/, demos/ and templates/, plus every other site-root folder but assets/ as strays."""
+    known = (ASSETS_DIRNAME, GAMES_DIRNAME, DEMOS_DIRNAME, TEMPLATES_DIRNAME)
     strays = [name for name in _child_dirs(site_root) if name not in known]
-    return _child_dirs(site_root / GAMES_DIRNAME), _child_dirs(site_root / DEMOS_DIRNAME), strays
+    return (
+        _child_dirs(site_root / GAMES_DIRNAME),
+        _child_dirs(site_root / DEMOS_DIRNAME),
+        _child_dirs(site_root / TEMPLATES_DIRNAME),
+        strays,
+    )
 
 
 def discover_versions(game_dir: Path) -> list[str]:
@@ -248,8 +234,7 @@ def seo_head(cfg: dict, *, canonical: str, title: str, description: str,
 
 
 def _og_image_for(og_cfg: dict, site_root: Path, filename: str, default: str) -> str:
-    """Pick the page's generated share image if present, else the configured
-    fallback card, else the site-wide default from site.json."""
+    """The page's generated share image, else the fallback card, else the site-wide default."""
     return ogimg.resolve_og_image(og_cfg, site_root, filename) or default
 
 
@@ -358,27 +343,32 @@ def crumb_home(current: bool) -> str:
     return f'<li class="crumb"><a href="{BASE}">Etusivu</a></li>'
 
 
-def crumb_category(kind: str, game_nav: list[dict], demo_nav: list[dict], *,
-                   active_game: str | None = None, active_demo: str | None = None) -> str:
-    """Cascading Peli/Demo crumb: pick a category, then a game or demo to open."""
-    game_items = [
-        (f'{BASE}{g["path"]}', escape(g["title"]), kind == "peli" and g["slug"] == active_game)
-        for g in game_nav
-    ]
-    demo_items = [
-        (f'{BASE}{d["path"]}', escape(d["title"]), kind == "demo" and d["slug"] == active_demo)
-        for d in demo_nav
-    ]
-    label = "Peli" if kind == "peli" else "Demo"
-    games_section = _cat_section("Peli", kind == "peli", game_items, "Ei pelejä")
-    demos_section = _cat_section("Demo", kind == "demo", demo_items, "Ei vielä demoja")
+# Breadcrumb categories in menu order: (kind, label, text when the category is empty).
+CATEGORIES = (
+    ("peli", "Peli", "Ei pelejä"),
+    ("demo", "Demo", "Ei vielä demoja"),
+    ("template", "Template", "Ei vielä templateja"),
+)
+
+
+def crumb_category(kind: str, navs: dict[str, list[dict]], active_slug: str) -> str:
+    """Cascading category crumb; navs maps each category kind to its navigation list."""
+    sections = []
+    label = kind
+    for cat_kind, cat_label, empty_text in CATEGORIES:
+        items = [
+            (f'{BASE}{entry["path"]}', escape(entry["title"]), cat_kind == kind and entry["slug"] == active_slug)
+            for entry in navs.get(cat_kind, [])
+        ]
+        sections.append(_cat_section(cat_label, cat_kind == kind, items, empty_text))
+        if cat_kind == kind:
+            label = cat_label
     return (
         '<li class="crumb crumb-dropdown crumb-category">\n'
         f'  <button type="button" class="crumb-toggle" aria-haspopup="true" aria-expanded="false">{label}</button>\n'
         '  <ul class="crumb-menu crumb-cat-menu">\n'
-        f'{games_section}\n'
-        f'{demos_section}\n'
-        '  </ul>\n'
+        + "\n".join(sections)
+        + '\n  </ul>\n'
         '</li>'
     )
 
@@ -400,12 +390,13 @@ def crumb_versions(game_path: str, versions: list[dict], active_slug: str) -> st
     return _dropdown(escape(version_label(active_slug)), items)
 
 
-def crumb_demo(demo_nav: list[dict], active_slug: str) -> str:
+def crumb_item(nav: list[dict], active_slug: str) -> str:
+    """Sibling dropdown for a demo or template page."""
     items = [
-        (f'{BASE}{d["path"]}', escape(d["title"]), d["slug"] == active_slug)
-        for d in demo_nav
+        (f'{BASE}{entry["path"]}', escape(entry["title"]), entry["slug"] == active_slug)
+        for entry in nav
     ]
-    label = next((escape(d["title"]) for d in demo_nav if d["slug"] == active_slug), escape(active_slug))
+    label = next((escape(entry["title"]) for entry in nav if entry["slug"] == active_slug), escape(active_slug))
     return _dropdown(label, items)
 
 
@@ -428,15 +419,18 @@ def _link_list(items: list[tuple[str, str]]) -> str:
     return '<ul class="card-list">\n' + "\n".join(rows) + '\n</ul>'
 
 
-def landing_body(game_nav: list[dict], demo_nav: list[dict]) -> str:
+def _landing_list(nav: list[dict], empty_text: str) -> str:
+    if not nav:
+        return f'<p class="empty-note">{empty_text}</p>'
+    return _link_list([(f'{BASE}{entry["path"]}', entry["title"]) for entry in nav])
+
+
+def landing_body(game_nav: list[dict], demo_nav: list[dict], template_nav: list[dict]) -> str:
     fragment = (WEB_SRC_DIR / "landing.html").read_text(encoding="utf-8")
     games_list = _link_list([(f'{BASE}{g["path"]}', g["title"]) for g in game_nav])
-    if demo_nav:
-        demos_list = _link_list([(f'{BASE}{d["path"]}', d["title"]) for d in demo_nav])
-    else:
-        demos_list = '<p class="empty-note">Demoja ei ole vielä julkaistu.</p>'
     fragment = fragment.replace("{{gamesList}}", games_list)
-    fragment = fragment.replace("{{demosList}}", demos_list)
+    fragment = fragment.replace("{{demosList}}", _landing_list(demo_nav, "Demoja ei ole vielä julkaistu."))
+    fragment = fragment.replace("{{templatesList}}", _landing_list(template_nav, "Templateja ei ole vielä julkaistu."))
     return fragment.rstrip("\n")
 
 
@@ -595,7 +589,8 @@ def version_body(title: str, data: dict, game_path: str, versions: list[dict], i
     return "\n".join(parts)
 
 
-def demo_body(title: str, data: dict) -> str:
+def item_body(title: str, data: dict, kind: str) -> str:
+    """Page body of a demo or a template; kind picks the crash texts."""
     parts = [
         f'<h1>{escape(title)}</h1>',
         f'<p class="lead">{escape(data["description"])}</p>',
@@ -606,7 +601,7 @@ def demo_body(title: str, data: dict) -> str:
     meta = _meta_block(data)
     if meta:
         parts.append(meta)
-    parts.append(_iframe_block(title, data, _crash_panel("demo", "demo")))
+    parts.append(_iframe_block(title, data, _crash_panel(kind, kind)))
     return "\n".join(parts)
 
 
@@ -1015,8 +1010,8 @@ def _render_diff_page(context: dict, game: dict, version: dict, prev_slug: str,
     cfg = context["cfg"]
     crumbs = [
         crumb_home(False),
-        crumb_category("peli", context["game_nav"], context["demo_nav"], active_game=gslug),
-        crumb_game(context["game_nav"], gslug),
+        crumb_category("peli", context["navs"], gslug),
+        crumb_game(context["navs"]["peli"], gslug),
         f'<li class="crumb"><a href="{BASE}{gpath}{slug}/">{escape(version_label(slug))}</a></li>',
         '<li class="crumb current">Muutokset</li>',
     ]
@@ -1049,13 +1044,30 @@ def _write_page(path: Path, content: str, report: BuildReport) -> None:
     report.pages_generated += 1
 
 
+def _collect_items(site_root: Path, dirname: str, slugs: list[str]) -> list[dict]:
+    """Navigation entries for the single-page folders under demos/ or templates/."""
+    items = []
+    for slug in slugs:
+        directory = site_root / dirname / slug
+        data, error = load_page(directory / PAGE_JSON)
+        items.append({
+            "slug": slug,
+            "path": f"{dirname}/{slug}/",
+            "title": data["title"] if data else slug,
+            "dir": directory,
+            "data": data,
+            "error": error,
+        })
+    return items
+
+
 def _collect_model(
     site_root: Path,
-) -> tuple[tuple[dict | None, str | None], list[dict], list[dict], list[str]]:
+) -> tuple[tuple[dict | None, str | None], list[dict], list[dict], list[dict], list[str]]:
     """Read the whole site tree once into a navigation model."""
     landing = load_page(site_root / PAGE_JSON)
 
-    game_slugs, demo_slugs, stray_dirs = discover(site_root)
+    game_slugs, demo_slugs, template_slugs, stray_dirs = discover(site_root)
     game_nav = []
     for gslug in game_slugs:
         gdir = site_root / GAMES_DIRNAME / gslug
@@ -1081,26 +1093,15 @@ def _collect_model(
             "versions": versions,
         })
 
-    demo_nav = []
-    for dslug in demo_slugs:
-        ddir = site_root / DEMOS_DIRNAME / dslug
-        ddata, derror = load_page(ddir / PAGE_JSON)
-        demo_nav.append({
-            "slug": dslug,
-            "path": f"{DEMOS_DIRNAME}/{dslug}/",
-            "title": ddata["title"] if ddata else dslug,
-            "dir": ddir,
-            "data": ddata,
-            "error": derror,
-        })
+    demo_nav = _collect_items(site_root, DEMOS_DIRNAME, demo_slugs)
+    template_nav = _collect_items(site_root, TEMPLATES_DIRNAME, template_slugs)
 
-    return landing, game_nav, demo_nav, stray_dirs
+    return landing, game_nav, demo_nav, template_nav, stray_dirs
 
 
 def _render_404(site_root: Path, report: BuildReport) -> None:
     template = (WEB_SRC_DIR / "404.html").read_text(encoding="utf-8")
-    # The 404 resolves resource paths at runtime from the deployment root, so the
-    # inlined-CSS basePath token collapses to empty and a runtime <base> anchors it.
+    # The 404 is served at any depth, so its own script sets <base> and the basePath token goes empty.
     page = _compose_shell(template).replace(BASE, "")
     _write_page(site_root / "404.html", page, report)
 
@@ -1114,8 +1115,9 @@ def run(site_root: Path) -> BuildReport:
     report = BuildReport()
     indexable: list[str] = []
 
-    landing, game_nav, demo_nav, stray_dirs = _collect_model(site_root)
+    landing, game_nav, demo_nav, template_nav, stray_dirs = _collect_model(site_root)
     report.stray_dirs.extend(stray_dirs)
+    navs = {"peli": game_nav, "demo": demo_nav, "template": template_nav}
 
     # Landing page.
     landing_data, landing_error = landing
@@ -1128,7 +1130,7 @@ def run(site_root: Path) -> BuildReport:
             title=landing_data["title"],
             description=landing_data["description"],
             breadcrumb=breadcrumb_html([crumb_home(True)]),
-            body=landing_body(game_nav, demo_nav),
+            body=landing_body(game_nav, demo_nav, template_nav),
             base_path="",
             seo=seo_head(
                 cfg,
@@ -1164,8 +1166,7 @@ def run(site_root: Path) -> BuildReport:
         diff_context = {
             "base": base,
             "cfg": cfg,
-            "game_nav": game_nav,
-            "demo_nav": demo_nav,
+            "navs": navs,
             "diff_js": diff_js,
             "og_image_rel": game_og_image,
         }
@@ -1176,7 +1177,7 @@ def run(site_root: Path) -> BuildReport:
             canonical = cfg["baseUrl"] + path
             crumbs = [
                 crumb_home(False),
-                crumb_category("peli", game_nav, demo_nav, active_game=gslug),
+                crumb_category("peli", navs, gslug),
                 crumb_game(game_nav, gslug),
             ]
             page = render_page(
@@ -1208,7 +1209,7 @@ def run(site_root: Path) -> BuildReport:
             canonical = cfg["baseUrl"] + path
             crumbs = [
                 crumb_home(False),
-                crumb_category("peli", game_nav, demo_nav, active_game=gslug),
+                crumb_category("peli", navs, gslug),
                 crumb_game(game_nav, gslug),
                 crumb_versions(gpath, game["versions"], version["slug"]),
             ]
@@ -1229,39 +1230,44 @@ def run(site_root: Path) -> BuildReport:
             if pair:
                 _render_diff_page(diff_context, game, version, pair[0], pair[1], diff_slugs, report)
 
-    # Demo pages.
-    for demo in demo_nav:
-        dslug = demo["slug"]
-        if demo["error"]:
-            report.page_failures.append((f'{demo["path"]}index.html', demo["error"]))
-            continue
-        display = f'Demo - {demo["data"]["title"]}'
-        path = demo["path"]
-        canonical = cfg["baseUrl"] + path
-        crumbs = [
-            crumb_home(False),
-            crumb_category("demo", game_nav, demo_nav, active_demo=dslug),
-            crumb_demo(demo_nav, dslug),
-        ]
-        page = render_page(
-            base,
-            title=display,
-            description=demo["data"]["description"],
-            breadcrumb=breadcrumb_html(crumbs),
-            body=demo_body(display, demo["data"]),
-            base_path="../../",
-            seo=seo_head(cfg, canonical=canonical, title=display,
-                         description=demo["data"]["description"],
-                         og_image_rel=_og_image_for(
-                             og_cfg, site_root, ogimg.demo_filename(og_cfg, dslug),
-                             cfg["ogImage"])),
-        )
-        _write_page(demo["dir"] / "index.html", page, report)
-        indexable.append(path)
+    # Demo and template pages.
+    for kind, nav, og_filename in (
+        ("demo", demo_nav, ogimg.demo_filename),
+        ("template", template_nav, ogimg.template_filename),
+    ):
+        label = next(cat_label for cat_kind, cat_label, _ in CATEGORIES if cat_kind == kind)
+        for item in nav:
+            slug = item["slug"]
+            if item["error"]:
+                report.page_failures.append((f'{item["path"]}index.html', item["error"]))
+                continue
+            display = f'{label} - {item["data"]["title"]}'
+            path = item["path"]
+            canonical = cfg["baseUrl"] + path
+            crumbs = [
+                crumb_home(False),
+                crumb_category(kind, navs, slug),
+                crumb_item(nav, slug),
+            ]
+            page = render_page(
+                base,
+                title=display,
+                description=item["data"]["description"],
+                breadcrumb=breadcrumb_html(crumbs),
+                body=item_body(display, item["data"], kind),
+                base_path="../../",
+                seo=seo_head(cfg, canonical=canonical, title=display,
+                             description=item["data"]["description"],
+                             og_image_rel=_og_image_for(
+                                 og_cfg, site_root, og_filename(og_cfg, slug),
+                                 cfg["ogImage"])),
+            )
+            _write_page(item["dir"] / "index.html", page, report)
+            indexable.append(path)
 
     _render_404(site_root, report)
     _render_sitemap_robots(site_root, cfg, indexable, report)
-    _patch_apps(site_root, game_nav, demo_nav, report)
+    _patch_apps(site_root, game_nav, demo_nav + template_nav, report)
     return report
 
 
@@ -1274,7 +1280,7 @@ def _aggregate(results: list[tuple[str, str]]) -> str:
     return ALREADY
 
 
-def _patch_apps(site_root: Path, game_nav: list[dict], demo_nav: list[dict],
+def _patch_apps(site_root: Path, game_nav: list[dict], item_nav: list[dict],
                 report: BuildReport) -> None:
     status_by_app = {
         build_dir.resolve(): _aggregate(results)
@@ -1287,9 +1293,9 @@ def _patch_apps(site_root: Path, game_nav: list[dict], demo_nav: list[dict],
             rel = f'{game["path"]}{version["slug"]}'
             report.app_statuses.append((rel, status_by_app.get(app_dir, MISSING)))
 
-    for demo in demo_nav:
-        app_dir = (demo["dir"] / "app").resolve()
-        report.app_statuses.append((demo["path"].rstrip("/"), status_by_app.get(app_dir, MISSING)))
+    for item in item_nav:
+        app_dir = (item["dir"] / "app").resolve()
+        report.app_statuses.append((item["path"].rstrip("/"), status_by_app.get(app_dir, MISSING)))
 
 
 # ------------------------------------------------------------------------------
@@ -1310,7 +1316,7 @@ def print_summary(report: BuildReport, site_root: Path) -> None:
             print(f"  FAILED {rel}: {reason}")
 
     if report.stray_dirs:
-        print(f"WARNING: {len(report.stray_dirs)} stray directory(ies) ignored (not assets/, games/ or demos/):")
+        print(f"WARNING: {len(report.stray_dirs)} stray directory(ies) ignored (not assets/, games/, demos/ or templates/):")
         for name in report.stray_dirs:
             print(f"  STRAY {name}/")
 

@@ -6,7 +6,7 @@ Sisältö on toistaiseksi vain suomeksi. Englanninkielinen laajennus on mahdolli
 
 ## Selaimessa pelattavat versiot
 
-Kaikki opetuspelit ja demot ovat pelattavissa selaimessa [oppimateriaalien verkkosivustolla](https://rosotuotanto.github.io/RG-Learning-Materials/). Sieltä löytyy jokaisen opetuspelin jokainen kehitysvaihe: version sivulta näet, mihin oppituntiin versio kuuluu, ja pääset sen lähdekoodiin ja muutoksiin edelliseen versioon verrattuna.
+Kaikki opetuspelit, demot ja Roso Games Templatet ovat pelattavissa selaimessa [oppimateriaalien verkkosivustolla](https://rosotuotanto.github.io/RG-Learning-Materials/). Sieltä löytyy jokaisen opetuspelin jokainen kehitysvaihe: version sivulta näet, mihin oppituntiin versio kuuluu, ja pääset sen lähdekoodiin ja muutoksiin edelliseen versioon verrattuna.
 
 [![Oppimateriaalien verkkosivuston etusivu, jossa ovat kurssien opetuspelit ja demot](site/assets/readme/oppimateriaalien-verkkosivusto.png)](https://rosotuotanto.github.io/RG-Learning-Materials/)
 

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for tools/generate_og_images.py and its build_website.py wiring.
-Run: python3 tools/tests/test_generate_og_images.py"""
+"""Tests for tools/generate_og_images.py and its build_website.py wiring. Run: python3 tools/tests/test_generate_og_images.py"""
 
 import json
 import sys
@@ -35,6 +34,8 @@ def make_tree(root: Path) -> Path:
         write_page_json(game / slug, title=f"Pokeri ({slug})", description=f"Vaihe {slug}.")
     write_page_json(site / "demos" / "feedback", title="Palaute ja game feel",
                     description="Palautedemo.")
+    write_page_json(site / "templates" / "top-down", title="Top-down",
+                    description="Top-down-pohja.")
     return site
 
 
@@ -46,12 +47,14 @@ class NamingTests(unittest.TestCase):
         self.assertEqual(og.frontpage_filename(self.cfg), "etusivu.png")
         self.assertEqual(og.game_filename(self.cfg, "4-pokeri"), "peli-4-pokeri.png")
         self.assertEqual(og.demo_filename(self.cfg, "feedback"), "demo-feedback.png")
+        self.assertEqual(og.template_filename(self.cfg, "top-down"), "template-top-down.png")
 
     def test_slugs_follow_config_templates(self):
         self.assertEqual(og.frontpage_slug(self.cfg), "Etusivu")
         self.assertEqual(og.game_slug(self.cfg, "Pokeri"), "Peli > Pokeri")
         self.assertEqual(og.demo_slug(self.cfg, "Palaute ja game feel"),
                          "Demo > Palaute ja game feel")
+        self.assertEqual(og.template_slug(self.cfg, "Top-down"), "Template > Top-down")
 
     def test_relpath_is_under_configured_dir(self):
         self.assertEqual(og.og_relpath(self.cfg, "etusivu.png"),
@@ -87,8 +90,9 @@ class RenderTests(unittest.TestCase):
             self.assertIn("assets/og-images/etusivu.png", written)
             self.assertIn("assets/og-images/peli-4-pokeri.png", written)
             self.assertIn("assets/og-images/demo-feedback.png", written)
-            # One frontpage + one game + one demo (versions do not get their own).
-            self.assertEqual(len(written), 3)
+            self.assertIn("assets/og-images/template-top-down.png", written)
+            # One frontpage + one game + one demo + one template (versions do not get their own).
+            self.assertEqual(len(written), 4)
 
             for rel in written:
                 path = site / rel
@@ -122,6 +126,9 @@ class RenderTests(unittest.TestCase):
 
             demo = read("demos", "feedback", "index.html")
             self.assertIn(f'og:image" content="{base}assets/og-images/demo-feedback.png"', demo)
+
+            template = read("templates", "top-down", "index.html")
+            self.assertIn(f'og:image" content="{base}assets/og-images/template-top-down.png"', template)
 
     def test_missing_card_falls_back_to_site_default(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,7 +1,8 @@
 {
   "titles": {
     "game": "Peli kaatui.",
-    "demo": "Demo kaatui."
+    "demo": "Demo kaatui.",
+    "template": "Template kaatui."
   },
 
   "notes": {
@@ -23,6 +24,11 @@
     "demo": [
       "Löysit demosta virheen. Demoissa ei pitäisi olla virheitä.",
       "Jos viitsit, niin ilmoittaisitko tästä <strong>#help-deskiin</strong>? Kun ilmoitat virheestä, niin kerrothan mitä teit ennen kuin demo kaatui ja liitäthän alapuolella olevan virheilmoituksen viestiisi. Kiitos!"
+    ],
+
+    "template": [
+      "Löysit templatesta virheen. Templateissa ei pitäisi olla virheitä.",
+      "Jos viitsit, niin ilmoittaisitko tästä <strong>#help-deskiin</strong>? Kun ilmoitat virheestä, niin kerrothan mitä teit ennen kuin template kaatui ja liitäthän alapuolella olevan virheilmoituksen viestiisi. Kiitos!"
     ]
   }
 }
