@@ -1,49 +1,19 @@
 #!/usr/bin/env python3
-"""
-Solar2D HTML5 Build - Non-interactive batch patcher (WASM builds).
-
-A build is a folder holding index.html plus <name>.bin, where <name>.bin is a
-zip archive containing <name>.js and <name>.wasm. A folder counts as a build
-only when it holds exactly one *.bin whose archive contains a .js matching the
-.bin stem. Detection never keys off index.html: the patcher deletes two of the
-generated HTML files, so an already-patched build must still be detected.
-
-Patches applied to every build:
-  1. .bin/.js: removes the blur callback registration so builds no longer
-     freeze when the user clicks outside the app.
-  2. .bin/.js: names the IndexedDB database behind system.DocumentsDirectory
-     after the page's folder path. The engine always names it "/documentsDir",
-     so every build on one origin otherwise shares one set of save files and
-     reads another game's or version's userdata.json.
-  3. index.html: comments out the alert() in printErr (blocking popups on
-     non-fatal WASM errors).
-  4. index.html: adds cross-browser vendor prefixes and styling fixes to the
-     progress bar CSS.
-  5. index.html: replaces statusElement.innerHTML with textContent.
-  6. index.html: replaces the default listener script block with one that
-     blocks arrow-key scrolling and adds pointer capture with edge projection.
-  7. index.html: makes printErr post Lua errors to the embedding page as an
-     {type: "app-crash", message} message, which the site's crash panel shows.
-  8. index.html: makes print write to the browser console, so Lua print()
-     output shows in the developer tools (the stock print discards it).
-  9. Deletes index-debug.html and index-nosplash.html.
+"""Patch Solar2D HTML5 (WASM) builds for the viewer site.
 
 Usage:
-  python html5_build_patcher.py            Patch every build under ../site.
-  python html5_build_patcher.py PATH       Patch a .bin file, a single build
-                                           folder, or every build under a tree.
+    python html5_build_patcher.py            Patch every build under ../site.
+    python html5_build_patcher.py PATH       Patch a .bin, one build folder, or every build under a tree.
 
-Each patch reports one of three states per build: APPLIED (target found and
-patched), ALREADY (the patched form is already present), FAILED (neither the
-target nor the patched form is present, i.e. pattern drift). The exit code is 0
-only when every found build ends with every patch APPLIED or ALREADY, and 1
-when any patch FAILED or when the target path yields no builds.
+Exits 1 when a patch finds neither its target nor its patched form (FAILED), or PATH holds no build.
 """
 
+import hashlib
 import os
 import re
 import sys
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 SEPARATOR_WIDTH = 60
@@ -52,22 +22,19 @@ APPLIED = "APPLIED"
 ALREADY = "ALREADY"
 FAILED = "FAILED"
 
-# Distinctive markers of each patch's already-applied form. Checked before the
-# target pattern so a second run never double-patches and never rewrites files.
+# Each patch's applied form, checked before its target so a rerun never double-patches.
 PRINTERR_MARKER = (
     "// Commented out: blocking alert() on errors causes WASM crashes "
     "and freezes the UI"
 )
-# Both prefixes are inserted together, so requiring the pair avoids a false
-# ALREADY from unrelated CSS that merely sets -webkit-appearance on its own.
+# The patch adds both prefixes, so CSS with only -webkit-appearance never reads as ALREADY.
 PROGRESS_CSS_WEBKIT_MARKER = "-webkit-appearance: none;"
 PROGRESS_CSS_MOZ_MARKER = "-moz-appearance: none;"
 TEXT_CONTENT_MARKER = "statusElement.textContent"
 ENHANCED_SCRIPT_MARKER = "function edgeProject("
 CRASH_REPORT_MARKER = 'postMessage({ type: "app-crash"'
 
-# Solar2D logs every Lua error that stops a script with one of these prefixes;
-# its other "ERROR:" lines are non-fatal and must not open the crash panel.
+# Only these prefixes mark a Lua error that stops a script; Solar2D's other "ERROR:" lines are non-fatal.
 CRASH_REPORT_LINES = (
     "// Report Lua errors to the embedding page, which shows its crash panel.",
     'if (typeof text === "string" && /^ERROR: (Runtime|Syntax|Out of Memory|Generic) error/.test(text) '
@@ -81,9 +48,14 @@ CONSOLE_PRINT_LINE = "print: function() { console.log.apply(console, arguments);
 IDBFS_GET_DB = "getDB:function(name,callback){"
 IDBFS_PER_BUILD_NAME = 'name=location.pathname.replace(/\\/[^\\/]*$/,"")+name;'
 
+# The URLs a build's .data and .bin are requested from, with any version query an earlier run added.
+DATA_URL_PATTERN = r'REMOTE_PACKAGE_BASE="(?P<url>(?P<file>[^"?]+\.data)(?:\?v=[0-9a-f]+)?)"'
+BIN_URL_PATTERN = r"xml\.open\(\s*'GET',\s*\"(?P<url>(?P<file>[^\"?]+\.bin)(?:\?v=[0-9a-f]+)?)\""
+VERSION_LENGTH = 12
+
 
 def patch_blur_callback(js_content: str) -> tuple[str, str]:
-    """Remove the blur callback registration from _emscripten_set_blur_callback_on_thread."""
+    """Remove the blur callback registration, which freezes the build when the visitor clicks outside it."""
     if re.search(r'function _emscripten_set_blur_callback_on_thread\([^)]*\)\{return 0\}', js_content):
         return js_content, ALREADY
 
@@ -96,7 +68,7 @@ def patch_blur_callback(js_content: str) -> tuple[str, str]:
 
 
 def patch_documents_db_name(js_content: str) -> tuple[str, str]:
-    """Prefix the IDBFS database name with the page's folder path."""
+    """Prefix the IDBFS database name with the page's folder path, so builds on one origin keep separate saves."""
     if IDBFS_GET_DB + IDBFS_PER_BUILD_NAME in js_content:
         return js_content, ALREADY
 
@@ -104,6 +76,25 @@ def patch_documents_db_name(js_content: str) -> tuple[str, str]:
         return js_content, FAILED
 
     return js_content.replace(IDBFS_GET_DB, IDBFS_GET_DB + IDBFS_PER_BUILD_NAME), APPLIED
+
+
+def file_version(path: Path) -> str:
+    """Short content hash of a file, used as its URL's version query."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:VERSION_LENGTH]
+
+
+def patch_url_version(content: str, pattern: str, file_path: Path) -> tuple[str, str]:
+    """Version the one URL the pattern matches by file_path's hash, so a browser never mixes in a cached older file."""
+    matches = list(re.finditer(pattern, content))
+    if len(matches) != 1 or not file_path.exists():
+        return content, FAILED
+
+    match = matches[0]
+    url = f"{match.group('file')}?v={file_version(file_path)}"
+    if match.group("url") == url:
+        return content, ALREADY
+
+    return content[:match.start("url")] + url + content[match.end("url"):], APPLIED
 
 
 def patch_printerr_alert(content: str) -> tuple[str, str]:
@@ -152,7 +143,7 @@ def patch_text_content(content: str) -> tuple[str, str]:
 
 
 def patch_crash_report(content: str) -> tuple[str, str]:
-    """Insert the crash report as the first statements of printErr."""
+    """Make printErr post fatal Lua errors to the embedding page, which shows its crash panel."""
     if CRASH_REPORT_MARKER in content:
         return content, ALREADY
 
@@ -185,8 +176,6 @@ def patch_console_print(content: str) -> tuple[str, str]:
     return modified, APPLIED
 
 
-# The enhanced script block that replaces Solar2D's default event listeners.
-# Adds arrow key scroll prevention and pointer capture with edge projection.
 ENHANCED_SCRIPT_BLOCK = '''\t<script>
 \t\t// Solar2D's default listeners.
 \t\twindow.addEventListener('load',function(){window.focus()});
@@ -353,10 +342,12 @@ def patch_inject_scripts(content: str) -> tuple[str, str]:
 
 
 def patch_bin(bin_path: Path) -> list[tuple[str, str]]:
-    """Apply the .js patches inside a .bin archive. Rewrites the archive only when content changed."""
-    patches = [
+    """Apply the .js patches inside a .bin archive."""
+    data_path = bin_path.with_suffix(".data")
+    patches: list[tuple[str, Callable[[str], tuple[str, str]]]] = [
         ("blur callback removal", patch_blur_callback),
         ("per-build documents database", patch_documents_db_name),
+        ("data file version", lambda js: patch_url_version(js, DATA_URL_PATTERN, data_path)),
     ]
 
     js_name = bin_path.stem + ".js"
@@ -386,9 +377,10 @@ def patch_bin(bin_path: Path) -> list[tuple[str, str]]:
     return results
 
 
-def patch_index_html(index_path: Path) -> list[tuple[str, str]]:
-    """Apply the index.html patches. Rewrites the file only when content changed."""
-    patches = [
+def patch_index_html(index_path: Path, bin_path: Path) -> list[tuple[str, str]]:
+    """Apply the index.html patches; runs after patch_bin, so the .bin hash is the final archive's."""
+    patches: list[tuple[str, Callable[[str], tuple[str, str]]]] = [
+        ("bin file version", lambda html: patch_url_version(html, BIN_URL_PATTERN, bin_path)),
         ("printErr alert comment-out", patch_printerr_alert),
         ("crash report", patch_crash_report),
         ("console print", patch_console_print),
@@ -419,7 +411,7 @@ def patch_index_html(index_path: Path) -> list[tuple[str, str]]:
 
 
 def delete_unused_html(build_dir: Path) -> str:
-    """Delete index-debug.html and index-nosplash.html. Never fails on absent files."""
+    """Delete the build's unused debug and no-splash pages."""
     deleted = False
     for filename in ("index-debug.html", "index-nosplash.html"):
         file_path = build_dir / filename
@@ -467,11 +459,7 @@ def find_builds(root: Path) -> list[Path]:
 
 
 def patch_tree(root: Path) -> list[tuple[Path, list[tuple[str, str]]]]:
-    """Patch every build under root; return (build_dir, per-patch results) per build.
-
-    Library entry point for batch patching without the CLI's printing or exit
-    handling. build_dir is the folder that holds the build's .bin.
-    """
+    """Patch every build under root without CLI output; return (build_dir, per-patch results) per build."""
     return [(bin_path.parent, patch_build(bin_path)) for bin_path in find_builds(root)]
 
 
@@ -514,7 +502,7 @@ def patch_build(bin_path: Path) -> list[tuple[str, str]]:
     build_dir = bin_path.parent
 
     results = patch_bin(bin_path)
-    results.extend(patch_index_html(build_dir / "index.html"))
+    results.extend(patch_index_html(build_dir / "index.html", bin_path))
     results.append(("debug HTML cleanup", delete_unused_html(build_dir)))
 
     return results

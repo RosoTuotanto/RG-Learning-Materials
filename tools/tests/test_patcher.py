@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for tools/html5_build_patcher.py. Run: python3 tools/tests/test_patcher.py"""
 
+import hashlib
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,10 @@ INDEX_HTML = """<!DOCTYPE html>
 </head>
 <body>
 <script>
+var xml = new XMLHttpRequest();
+xml.open('GET', "game.bin", true);
+</script>
+<script>
 window.addEventListener('load',function(){window.focus()});
 window.addEventListener('mousedown', function () {
 document.activeElement.blur();
@@ -59,6 +64,7 @@ PATCHABLE_JS = (
     "targetThread);return 0}\n"
     "var IDBFS={getDB:function(name,callback){var db=IDBFS.dbs[name];"
     "if(db){return callback(null,db)}}};\n"
+    'var REMOTE_PACKAGE_BASE="game.data";\n'
     "var y=2;\n"
 )
 
@@ -66,6 +72,7 @@ PATCHABLE_JS = (
 FAILED_JS = "var x=1;\nfunction unrelated(){return 1}\nvar y=2;\n"
 
 WASM_STUB = b"\x00asm\x01\x00\x00\x00stub"
+DATA_STUB = b"resource data"
 
 
 def make_build(build_dir: Path, name: str, js_body: str) -> None:
@@ -81,6 +88,8 @@ def make_build(build_dir: Path, name: str, js_body: str) -> None:
         zf.writestr(f"{name}.js", js_body)
         zf.writestr(f"{name}.wasm", WASM_STUB)
 
+    (build_dir / f"{name}.data").write_bytes(DATA_STUB)
+
 
 def run_patcher(*args: str) -> subprocess.CompletedProcess:
     """Invoke the patcher as a subprocess so real exit codes are exercised."""
@@ -90,6 +99,10 @@ def run_patcher(*args: str) -> subprocess.CompletedProcess:
         capture_output=True,
         text=True,
     )
+
+
+def short_hash(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
 
 
 def read_js_from_bin(bin_path: Path, name: str) -> str:
@@ -146,6 +159,53 @@ class SingleBuildTests(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stdout)
             self.assertIn("Summary: 1 builds found", result.stdout)
+
+
+class FileVersionTests(unittest.TestCase):
+    def test_urls_carry_the_content_hash_of_the_final_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp) / "versio-1"
+            make_build(build, "game", PATCHABLE_JS)
+
+            result = run_patcher(str(build))
+
+            self.assertEqual(result.returncode, 0, result.stdout)
+            js = read_js_from_bin(build / "game.bin", "game")
+            self.assertIn(f'REMOTE_PACKAGE_BASE="game.data?v={short_hash(build / "game.data")}";', js)
+            html = (build / "index.html").read_text(encoding="utf-8")
+            self.assertIn(f'xml.open(\'GET\', "game.bin?v={short_hash(build / "game.bin")}", true);', html)
+
+    def test_a_replaced_data_file_changes_both_versions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp) / "versio-1"
+            make_build(build, "game", PATCHABLE_JS)
+            run_patcher(str(build))
+            old_html = (build / "index.html").read_text(encoding="utf-8")
+
+            (build / "game.data").write_bytes(b"rebuilt resource data")
+            result = run_patcher(str(build))
+
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn(f"data file version: {APPLIED}", result.stdout)
+            self.assertIn(f"bin file version: {APPLIED}", result.stdout)
+            js = read_js_from_bin(build / "game.bin", "game")
+            self.assertIn(f'REMOTE_PACKAGE_BASE="game.data?v={short_hash(build / "game.data")}";', js)
+            self.assertEqual(js.count("?v="), 1)
+            html = (build / "index.html").read_text(encoding="utf-8")
+            self.assertNotEqual(old_html, html)
+            self.assertIn(f'"game.bin?v={short_hash(build / "game.bin")}"', html)
+            self.assertEqual(html.count("?v="), 1)
+
+    def test_missing_data_file_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp) / "versio-1"
+            make_build(build, "game", PATCHABLE_JS)
+            (build / "game.data").unlink()
+
+            result = run_patcher(str(build))
+
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(f"data file version: {FAILED}", result.stdout)
 
 
 class NestedTreeTests(unittest.TestCase):

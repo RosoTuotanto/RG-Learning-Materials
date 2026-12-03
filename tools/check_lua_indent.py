@@ -9,8 +9,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DIRS = ("solar2d-projects", "homework")
 LUA_PATTERNS = ("*.lua", ".luacheckrc")
 
-# Vendored upstream code keeps its own formatting byte-for-byte.
 SKIPPED_PARTS = (".scratch",)
+
+# Vendored upstream code keeps its own formatting byte-for-byte.
 SKIPPED_SUFFIXES = ("libs/spriteloop.lua", "libs/ponytiled.lua")
 SKIPPED_SEGMENTS = ("/com/ponywolf/", "/tools/harness/engine/")
 
